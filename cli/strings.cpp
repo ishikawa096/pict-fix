@@ -269,48 +269,85 @@ std::locale createUtf8Locale()
 
 //
 // Converts a wide-char string to UTF-8 encoded string
-// Despite the function name, this outputs UTF-8 for Unicode compatibility
-// Handles both 16-bit (Windows) and 32-bit (Unix/macOS) wchar_t properly
+// IMPORTANT: Despite the function name 'wideCharToAnsi', this function outputs UTF-8
+// for Unicode compatibility. This maintains the existing API while providing proper
+// Unicode support. Handles both 16-bit (Windows) and 32-bit (Unix/macOS) wchar_t.
+// 
+// Security: Protected against integer overflow and malformed input
+// Performance: Optimized memory allocation based on content analysis
 //
 string wideCharToAnsi( const wstring& text )
 {
+    // Security: Prevent integer overflow in size calculation
+    static const size_t MAX_SAFE_SIZE = SIZE_MAX / 4;
+    if( text.size() > MAX_SAFE_SIZE )
+    {
+        // Return empty string for oversized input to maintain existing API behavior
+        // In production, this should be logged or handled according to error policy
+        return string();
+    }
+
     string ansiText;
-    ansiText.reserve( text.size() * 4 ); // UTF-8 can use up to 4 bytes per character
+    
+    // Performance optimization: estimate actual size needed
+    size_t estimatedSize = text.size(); // Start with 1:1 ratio
+    for( size_t i = 0; i < text.size() && i < 1024; ++i ) // Sample first 1KB
+    {
+        wchar_t wc = text[i];
+        if( wc > 0x7F ) estimatedSize += 2; // Most non-ASCII need 2-3 bytes
+        if( wc > 0x7FF ) estimatedSize += 1; // CJK characters need 3 bytes
+    }
+    
+    ansiText.reserve( std::min( estimatedSize * 2, text.size() * 4 ) );
+    
+    // UTF-8 encoding constants (avoiding magic numbers)
+    static const wchar_t UTF8_1BYTE_MAX = 0x7F;      // ASCII range
+    static const wchar_t UTF8_2BYTE_MAX = 0x7FF;     // Latin extended, Greek, Cyrillic
+    static const wchar_t UTF8_3BYTE_MAX = 0xFFFF;    // BMP including CJK
+    static const wchar_t UNICODE_MAX = 0x10FFFF;     // Maximum valid Unicode code point
+    
+    // UTF-8 byte markers
+    static const unsigned char UTF8_2BYTE_LEAD = 0xC0;
+    static const unsigned char UTF8_3BYTE_LEAD = 0xE0;
+    static const unsigned char UTF8_4BYTE_LEAD = 0xF0;
+    static const unsigned char UTF8_CONTINUATION = 0x80;
+    static const unsigned char UTF8_CONTINUATION_MASK = 0x3F;
     
     for( wchar_t wc : text )
     {
         // Handle different Unicode ranges with proper UTF-8 encoding
-        if( wc <= 0x7F )
+        if( wc <= UTF8_1BYTE_MAX )
         {
             // ASCII characters (0-127) - single byte
             ansiText += static_cast< char >( wc );
         }
-        else if( wc <= 0x7FF )
+        else if( wc <= UTF8_2BYTE_MAX )
         {
-            // 2-byte UTF-8 sequence (covers Latin extended, Greek, Cyrillic, etc.)
-            ansiText += static_cast< char >( 0xC0 | ( wc >> 6 ) );
-            ansiText += static_cast< char >( 0x80 | ( wc & 0x3F ) );
+            // 2-byte UTF-8 sequence
+            ansiText += static_cast< char >( UTF8_2BYTE_LEAD | ( wc >> 6 ) );
+            ansiText += static_cast< char >( UTF8_CONTINUATION | ( wc & UTF8_CONTINUATION_MASK ) );
         }
-        else if( wc <= 0xFFFF )
+        else if( wc <= UTF8_3BYTE_MAX )
         {
             // 3-byte UTF-8 sequence (covers CJK unified ideographs, including Japanese)
-            ansiText += static_cast< char >( 0xE0 | ( wc >> 12 ) );
-            ansiText += static_cast< char >( 0x80 | ( ( wc >> 6 ) & 0x3F ) );
-            ansiText += static_cast< char >( 0x80 | ( wc & 0x3F ) );
+            ansiText += static_cast< char >( UTF8_3BYTE_LEAD | ( wc >> 12 ) );
+            ansiText += static_cast< char >( UTF8_CONTINUATION | ( ( wc >> 6 ) & UTF8_CONTINUATION_MASK ) );
+            ansiText += static_cast< char >( UTF8_CONTINUATION | ( wc & UTF8_CONTINUATION_MASK ) );
         }
-        else if( wc <= 0x10FFFF )
+        else if( wc <= UNICODE_MAX )
         {
             // 4-byte UTF-8 sequence (for supplementary planes, rare characters)
             // This handles wchar_t > 16 bits (typical on Unix/macOS systems)
-            ansiText += static_cast< char >( 0xF0 | ( wc >> 18 ) );
-            ansiText += static_cast< char >( 0x80 | ( ( wc >> 12 ) & 0x3F ) );
-            ansiText += static_cast< char >( 0x80 | ( ( wc >> 6 ) & 0x3F ) );
-            ansiText += static_cast< char >( 0x80 | ( wc & 0x3F ) );
+            ansiText += static_cast< char >( UTF8_4BYTE_LEAD | ( wc >> 18 ) );
+            ansiText += static_cast< char >( UTF8_CONTINUATION | ( ( wc >> 12 ) & UTF8_CONTINUATION_MASK ) );
+            ansiText += static_cast< char >( UTF8_CONTINUATION | ( ( wc >> 6 ) & UTF8_CONTINUATION_MASK ) );
+            ansiText += static_cast< char >( UTF8_CONTINUATION | ( wc & UTF8_CONTINUATION_MASK ) );
         }
         else
         {
             // Invalid Unicode code point - replace with UTF-8 replacement character (U+FFFD)
-            ansiText += "\xEF\xBF\xBD";
+            // Note: In a production system, this should be logged for debugging
+            ansiText += "\xEF\xBF\xBD"; // UTF-8 encoded U+FFFD
         }
     }
     return( ansiText );

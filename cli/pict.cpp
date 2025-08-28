@@ -121,9 +121,10 @@ int __cdecl wmain
     )
 {
     // Set locale for proper Unicode output (cross-platform compatible)
+    // IMPORTANT: Only set stream-specific locale to avoid affecting other code
     std::locale utf8_locale = createUtf8Locale();
-    std::locale::global(utf8_locale);
     wcout.imbue(utf8_locale);
+    // Note: Deliberately NOT setting global locale to avoid side effects on other libraries
 
     wstring output;
     int ret = execute( argc, args, output );
@@ -157,43 +158,71 @@ int main
     std::locale::global(loc);
 
     // Convert all args to wchar_t's with proper multibyte character handling
+    // Use RAII pattern for memory safety
     wchar_t** wargs = new wchar_t*[ argc ];
-    for ( int ii = 0; ii < argc; ++ii )
-    {
-        size_t len = strlen( args[ ii ] );
-        // Allocate enough space for potential multibyte expansion
-        size_t bufSize = len * 2 + 1;
-        wargs[ ii ] = new wchar_t[ bufSize ];
-        
-        // Try to convert using the current locale's multibyte conversion
-        size_t converted = mbstowcs( wargs[ ii ], args[ ii ], bufSize - 1 );
-        if( converted == (size_t)-1 )
-        {
-            // Conversion failed - fallback to simple ASCII assumption
-            // This preserves backward compatibility for ASCII-only arguments
-            for( size_t jj = 0; jj < len; ++jj )
-            {
-                wargs[ ii ][ jj ] = static_cast< wchar_t >( 
-                    static_cast< unsigned char >( args[ ii ][ jj ] ) );
+    
+    // Exception-safe cleanup helper
+    auto cleanup = [&wargs, argc]() {
+        if( wargs ) {
+            for( int i = 0; i < argc; ++i ) {
+                delete[] wargs[i];
             }
-            wargs[ ii ][ len ] = L'\0';
+            delete[] wargs;
         }
-        else
+    };
+    
+    try {
+        for ( int ii = 0; ii < argc; ++ii )
         {
-            // Ensure null termination
-            wargs[ ii ][ converted ] = L'\0';
+            size_t len = strlen( args[ ii ] );
+            
+            // Security: Prevent buffer size underflow and ensure reasonable limits
+            if( len == 0 ) {
+                wargs[ ii ] = new wchar_t[1];
+                wargs[ ii ][0] = L'\0';
+                continue;
+            }
+            
+            // Allocate enough space for potential multibyte expansion
+            // Security: Check for overflow before multiplication
+            static const size_t MAX_ARG_SIZE = 32768; // Reasonable limit for command line args
+            if( len > MAX_ARG_SIZE ) {
+                cleanup();
+                return -1; // Argument too large
+            }
+            
+            size_t bufSize = len * 2 + 1;
+            wargs[ ii ] = new wchar_t[ bufSize ];
+            
+            // Try to convert using the current locale's multibyte conversion
+            size_t converted = mbstowcs( wargs[ ii ], args[ ii ], bufSize - 1 );
+            if( converted == (size_t)-1 )
+            {
+                // Conversion failed - fallback to simple ASCII assumption
+                // This preserves backward compatibility for ASCII-only arguments
+                for( size_t jj = 0; jj < len; ++jj )
+                {
+                    wargs[ ii ][ jj ] = static_cast< wchar_t >( 
+                        static_cast< unsigned char >( args[ ii ][ jj ] ) );
+                }
+                wargs[ ii ][ len ] = L'\0';
+            }
+            else
+            {
+                // Ensure null termination (converted < bufSize-1 is guaranteed)
+                wargs[ ii ][ converted ] = L'\0';
+            }
         }
+    } catch( ... ) {
+        cleanup();
+        return -1; // Memory allocation failed
     }
 
     // invoke wmain
     int ret = wmain( argc, wargs );
 
-    // clean up
-    for ( int ii = 0; ii < argc; ++ii )
-    {
-        delete[] wargs[ ii ];
-    }
-    delete[] wargs;
+    // Clean up using our safe cleanup function
+    cleanup();
 
     return( ret );
 }
