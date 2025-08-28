@@ -242,15 +242,76 @@ wstring charArrToStr( const wchar_t* c )
 }
 
 //
+// Creates a UTF-8 compatible locale with proper fallback handling
+// Tries multiple locale names for cross-platform compatibility
 //
+std::locale createUtf8Locale()
+{
+    // Try different locale names for cross-platform compatibility
+    try {
+        return std::locale("en_US.UTF-8");
+    } catch( const std::exception& ) {
+        try {
+            return std::locale("UTF-8");
+        } catch( const std::exception& ) {
+            try {
+                return std::locale("C.UTF-8");
+            } catch( const std::exception& ) {
+                try {
+                    return std::locale("");  // Use system default
+                } catch( const std::exception& ) {
+                    return std::locale::classic();  // Final fallback
+                }
+            }
+        }
+    }
+}
+
+//
+// Converts a wide-char string to UTF-8 encoded string
+// Despite the function name, this outputs UTF-8 for Unicode compatibility
+// Handles both 16-bit (Windows) and 32-bit (Unix/macOS) wchar_t properly
 //
 string wideCharToAnsi( const wstring& text )
 {
     string ansiText;
-    ansiText.reserve( text.size() );
-    for( auto c : text )
+    ansiText.reserve( text.size() * 4 ); // UTF-8 can use up to 4 bytes per character
+    
+    for( wchar_t wc : text )
     {
-        ansiText += static_cast< char > (c);
+        // Handle different Unicode ranges with proper UTF-8 encoding
+        if( wc <= 0x7F )
+        {
+            // ASCII characters (0-127) - single byte
+            ansiText += static_cast< char >( wc );
+        }
+        else if( wc <= 0x7FF )
+        {
+            // 2-byte UTF-8 sequence (covers Latin extended, Greek, Cyrillic, etc.)
+            ansiText += static_cast< char >( 0xC0 | ( wc >> 6 ) );
+            ansiText += static_cast< char >( 0x80 | ( wc & 0x3F ) );
+        }
+        else if( wc <= 0xFFFF )
+        {
+            // 3-byte UTF-8 sequence (covers CJK unified ideographs, including Japanese)
+            ansiText += static_cast< char >( 0xE0 | ( wc >> 12 ) );
+            ansiText += static_cast< char >( 0x80 | ( ( wc >> 6 ) & 0x3F ) );
+            ansiText += static_cast< char >( 0x80 | ( wc & 0x3F ) );
+        }
+        else if( wc <= 0x10FFFF )
+        {
+            // 4-byte UTF-8 sequence (for supplementary planes, rare characters)
+            // This handles wchar_t > 16 bits (typical on Unix/macOS systems)
+            ansiText += static_cast< char >( 0xF0 | ( wc >> 18 ) );
+            ansiText += static_cast< char >( 0x80 | ( ( wc >> 12 ) & 0x3F ) );
+            ansiText += static_cast< char >( 0x80 | ( ( wc >> 6 ) & 0x3F ) );
+            ansiText += static_cast< char >( 0x80 | ( wc & 0x3F ) );
+        }
+        else
+        {
+            // Invalid Unicode code point - replace with UTF-8 replacement character (U+FFFD)
+            ansiText += "\xEF\xBF\xBD";
+        }
     }
     return( ansiText );
 }

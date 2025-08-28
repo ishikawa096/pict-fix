@@ -442,6 +442,10 @@ bool CModelData::readModel( const wstring& filePath )
         PrintMessage( InputDataError, L"Couldn't open file:", filePath.data() );
         return( false );
     }
+    
+    // Set UTF-8 locale for proper Unicode handling (cross-platform compatible)
+    std::locale utf8_locale = createUtf8Locale();
+    file.imbue( utf8_locale );
 
     wstring line;
 

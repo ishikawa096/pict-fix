@@ -114,7 +114,9 @@ std::wstring charArrToStr
     );
 
 //
-// Converts a wide-char string to ANSI
+// Converts a wide-char string to UTF-8 encoded string
+// Note: Despite the name 'wideCharToAnsi', this function now outputs UTF-8
+// to maintain Unicode compatibility across platforms
 //
 std::string wideCharToAnsi
     (
@@ -151,6 +153,12 @@ void setEncodingType
     IN     EncodingType  type,
     IN OUT std::wstring& text
     );
+
+//
+// Utility function to create a UTF-8 compatible locale with fallback
+// Returns the best available locale for Unicode handling
+//
+std::locale createUtf8Locale();
 
 //
 //
